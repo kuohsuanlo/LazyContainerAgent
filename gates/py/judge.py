@@ -195,16 +195,23 @@ WANT = {'datamod': 'Modified block data', 'setblock': 'Changed the block', 'item
         'itemreplace': 'Replaced ', 'clone': 'Successfully cloned', 'loot': 'Modified block data',
         'slot40': 'Modified block data'}
 cmd_fail = []; canary_ok = canary_n = 0
+# 區域執行緒核心會明講拒絕某些指令(/data … block 不能由不擁有該區的執行緒執行)。那是核心的設計,不是 agent 的問題:
+# 單獨列成 WARN,但仍要求「被拒絕的指令沒有改到任何東西」(見下面的正控制)。沒有明講的一律照舊判紅。
+REFUSALS = ('is not supported from a thread that does not own',          # /data … block
+            'spanning more than one region (or crossing dimensions) is not supported')   # /clone 跨區
+QUEUED = 'the result follows when it applies'    # 已排到擁有該區的執行緒,結果晚點才回;有沒有生效由下面的逐格斷言判定
+REFUSED = set()
 for tag, text in cmd_lines:
     fb = cmdres.get(tag)
     if fb is None: cmd_fail.append(tag + ' 無 CMDRESULT'); continue
+    if any(x in fb for x in REFUSALS): REFUSED.add(tag.split(':', 1)[1]); continue
     if tag.startswith('canary'):
         canary_n += 1
         if 'Slot' in fb or 'has the following' in fb: canary_ok += 1
         else: cmd_fail.append(tag + ' 沒拿到 Items:' + fb[:80])
         continue
     want = WANT.get(tag.split(':')[0], '')
-    if 'dispatched' not in fb or (want and want not in fb): cmd_fail.append(tag + ' 回饋不對:' + fb[:100])
+    if 'dispatched' not in fb or (want and want not in fb and QUEUED not in fb): cmd_fail.append(tag + ' 回饋不對:' + fb[:100])
 # 有些核心(區域執行緒系)不讓外掛執行會改方塊的指令:dispatchCommand 回 true、回饋是空的、
 # 方塊完全沒變。這種情況要誠實記成「此核心不支援」,不能當成 agent 的問題——
 # 但**必須先證明它們一條都沒執行**。部分執行比全部失敗更危險,那仍然判紅。
@@ -223,14 +230,15 @@ if CMD_UNSUPPORTED:
     W(f"這個核心不讓外掛執行會改方塊的指令:{len(cmd_lines)} 條全部沒有回饋、目標一個都沒變 "
       f"⟹ 指令正控制與金絲雀在此核心上不適用(bot 操作與外掛 API 正控制照常判定)")
 else:
-    (OK if not cmd_fail else F)(f"伺服器端指令 {len(cmd_lines)} 條全部回饋成功(失敗 {len(cmd_fail)})")
+    if REFUSED: W(f"核心明講不支援的指令 {len(REFUSED)} 條(區域執行緒核心的 /data … block、跨區 /clone),不列入成功條數")
+    (OK if not cmd_fail and len(cmd_lines) > len(REFUSED) else F)(f"伺服器端指令 {len(cmd_lines) - len(REFUSED)} 條全部回饋成功(失敗 {len(cmd_fail)})")
     for x in cmd_fail[:8]: print("       " + x)
-    (OK if canary_n and canary_ok == canary_n else F)(f"金絲雀(/data get 拿得到 Items){canary_ok}/{canary_n}")
+    if canary_n or not REFUSED: (OK if canary_n and canary_ok == canary_n else F)(f"金絲雀(/data get 拿得到 Items){canary_ok}/{canary_n}")
 
 print("== 4. 裁判 輸入→中段(零容忍 + 正控制逐格斷言)==")
 def slotmap(lst): return {i: x for i, x in enumerate(lst or []) if x}
 notcaught = unexpected_n = 0
-clean_missing, explained_missing = [], []
+clean_missing, explained_missing, explained_replaced = [], [], []
 for l in LABELS:
     r = json.load(open(f'{out}/report-mid-{l}.json')); e = expected.get(l, {})
     n_be = len(census[l]['containers']) + len(census[l]['movers'])   # 裁判認的是「所有帶 Items 的方塊實體」
@@ -265,6 +273,12 @@ for l in LABELS:
         if CMD_UNSUPPORTED and ex.get('via') == 'cmd': continue          # 指令沒執行,它的預期不成立是必然
         if CMD_UNSUPPORTED and ex.get('assert', {}).get('equals_source'): continue   # clone 產生的 EXTRA 同理
         kind = ex['kind']; x = r['expected'].get(k); d = got.get(k)
+        if k in REFUSED and ex.get('via') == 'cmd':
+            if d is not None and (d['kind'] != 'DIFF' or d.get('slots')): bad.append((k, kind, '指令被核心拒絕,內容卻變了'))
+            continue
+        if ex.get('assert', {}).get('equals_source') in REFUSED:      # clone 被拒 ⟹ 目的地必須什麼都沒有
+            if d is not None: bad.append((k, kind, 'clone 被核心拒絕,目的地卻多了容器'))
+            continue
         if kind == 'SAME':
             if d is not None and d['kind'] != 'DIFF': bad.append((k, kind, 'should be SAME but ' + d['kind'])); continue
             if d is not None and d.get('slots'): bad.append((k, kind, f"slots changed {d['slots']}")); continue
@@ -286,6 +300,11 @@ for l in LABELS:
             if d is None or d['kind'] != 'DIFF': bad.append((k, kind, 'no diff')); continue
             a = ex.get('assert', {}); si, so = slotmap(x['in']), slotmap(x['out'])
             if 'slot' in a and so.get(a['slot']) != a['item']: bad.append((k, kind, f"slot {a['slot']} = {so.get(a['slot'])} want {a['item']}"))
+            # 世界沒凍結的核心上,界伏盒裝填機會在清空之後把舊盒推掉、由發射器放一個新的滿盒。要三個證據都在才算:
+            # 發射器事件、是界伏盒、盒子的其他欄位(身分)也換了。舊內容復活不會換身分,照樣判紅。
+            if (a.get('all_empty') and so and 'D' in KIND_MID[l].get(k, '') and 'shulker_box' in (d.get('id') or '')
+                    and not d.get('othersSame', True)):
+                explained_replaced.append(k); continue
             if a.get('all_empty') and so: bad.append((k, kind, f"not empty: {list(so.items())[:3]}"))
             if 'emptied' in a and any(s in so for s in a['emptied']): bad.append((k, kind, f"slot {a['emptied']} still present"))
             if 'moved_from' in a and (a['moved_from'] in so or so.get(a['moved_to']) != si.get(a['moved_from'])):
@@ -299,6 +318,7 @@ for l in LABELS:
     for k, kind, why in bad[:8]: print(f"       未成立 {k} [{kind}] {why}")
 
 (OK if clean_missing else F)(f"挖箱:乾淨驗到消失 {len(clean_missing)} 個;被農場機械重新放置(有事件證據){len(explained_missing)} 個")
+if explained_replaced: print(f"  INFO 清空後被發射器換成新界伏盒(有事件證據、身分欄位已換){len(explained_replaced)} 個:{explained_replaced[:4]}")
 
 print("== 5. 裁判 中段→最終(漏斗段)==")
 for l in LABELS:

@@ -216,7 +216,13 @@ public final class LcOpsPlugin extends JavaPlugin implements Listener {
     private void poll() {
         File goApi = new File(getDataFolder(), "go-api"), goCmds = new File(getDataFolder(), "go-cmds");
         if (!ranApi && goApi.exists()) { ranApi = true; runApi(); }
-        if (!ranCmds && goCmds.exists()) { ranCmds = true; runCmds(); }
+        if (!ranCmds && goCmds.exists()) {
+            ranCmds = true;
+            // 區域執行緒核心會把 console 類指令改排到全域執行緒、setblock 之類再排到區域執行緒,回覆晚好幾 tick 才來;
+            // 而 poll() 自己就跑在全域執行緒上,在這裡等 = 自己等自己。所以改用獨立執行緒逐條送、逐條等回覆。
+            if (REGIONIZED) { Thread th = new Thread(this::runCmds, "lcops-cmds"); th.setDaemon(true); th.start(); }
+            else runCmds();
+        }
         File goDump = new File(getDataFolder(), "go-dump");
         if (goDump.exists()) { goDump.delete(); dumpPending(); try { Files.writeString(new File(getDataFolder(), "done-dump").toPath(), "ok"); } catch (Exception ignored) {} }
     }
@@ -244,20 +250,30 @@ public final class LcOpsPlugin extends JavaPlugin implements Listener {
             for (String line : Files.readAllLines(new File(getDataFolder(), "cmds.txt").toPath())) {
                 if (line.isBlank() || line.startsWith("#")) continue;
                 String[] p = line.split("\t", 2); String tag = p[0], cmd = p[1];
-                // 目標 chunk 先載入(指令對未載入的方塊會回「That position is not loaded」);tag 形如 kind:x,y,z,指令含 in minecraft:<dim>
-                try {
-                    String[] xyz = tag.substring(tag.indexOf(':') + 1).split(",");
-                    java.util.regex.Matcher m = java.util.regex.Pattern.compile("in minecraft:([a-z_]+)").matcher(cmd);
-                    if (m.find() && xyz.length == 3) world(m.group(1)).getChunkAt(Integer.parseInt(xyz[0]) >> 4, Integer.parseInt(xyz[2]) >> 4).load();
-                } catch (Exception ignored) {}
-                StringBuilder fb = new StringBuilder();
+                StringBuffer fb = new StringBuffer();    // 回覆可能由別的執行緒寫進來
                 Consumer<Component> sink = c -> fb.append(PlainTextComponentSerializer.plainText().serialize(c)).append(" | ");
                 CommandSender sender = Bukkit.createCommandSender(sink);
                 boolean dispatched;
-                // ⚠ 區域執行緒核心(Folia 系)會拒絕「不擁有那個方塊的執行緒」動它:
-                // 從 console/排程執行緒直接 dispatch 會全部失敗(實測 42 條全滅、金絲雀 0/9)。
-                // 有 RegionScheduler 就把指令丟到擁有那個座標的區域執行緒上跑;沒有就照舊。
-                dispatched = dispatchOnOwningRegion(sender, cmd, tag, fb);
+                if (REGIONIZED) {
+                    int[] cxz = targetChunk(tag);
+                    java.util.regex.Matcher m = DIM_IN_CMD.matcher(cmd);
+                    World w = cxz != null && m.find() ? world(m.group(1)) : null;
+                    if (w != null) {    // 掛票讓目標 chunk 留著,指令回覆之後才放掉
+                        try { w.getChunkAtAsync(cxz[0], cxz[1]).get(20, java.util.concurrent.TimeUnit.SECONDS); w.addPluginChunkTicket(cxz[0], cxz[1], this); }
+                        catch (Exception e) { fb.append("LOAD-EXC ").append(e); }
+                    }
+                    Bukkit.getGlobalRegionScheduler().execute(this, () -> {
+                        try { Bukkit.dispatchCommand(sender, cmd); } catch (Throwable th) { fb.append("EXC ").append(th); }
+                    });
+                    for (int i = 0; i < 160 && fb.length() == 0; i++) Thread.sleep(50);
+                    if (fb.length() == 0) fb.append("TIMEOUT");
+                    if (w != null) w.removePluginChunkTicket(cxz[0], cxz[1], this);
+                    dispatched = true;
+                } else {
+                    loadTarget(tag, cmd);
+                    try { dispatched = Bukkit.dispatchCommand(sender, cmd); }
+                    catch (Throwable th) { fb.append("EXC ").append(th); dispatched = false; }
+                }
                 String f = fb.toString(); if (f.length() > 600) f = f.substring(0, 600) + "…";
                 t("CMDRESULT", tag, "-", 0, 0, 0, (dispatched ? "dispatched " : "notdispatched ") + "cmd=" + cmd + " feedback=" + f);
                 n++;
@@ -267,48 +283,25 @@ public final class LcOpsPlugin extends JavaPlugin implements Listener {
         try { Files.writeString(new File(getDataFolder(), "done-cmds").toPath(), String.valueOf(n)); } catch (Exception ignored) {}
     }
 
-    /**
-     * 在「擁有目標方塊的區域執行緒」上執行指令。
-     * 原廠 Paper 沒有 RegionScheduler,反射拿不到就直接執行(行為與以前相同)。
-     */
+    /** 區域執行緒核心(Folia 系)?原廠 Paper 也有 getRegionScheduler(相容 API),所以不能用它判斷。 */
     private static final boolean REGIONIZED = detectRegionized();
     private static boolean detectRegionized() {
         try { Class.forName("io.papermc.paper.threadedregions.RegionizedServer"); return true; }
         catch (ClassNotFoundException e) { return false; }
     }
 
-    private boolean dispatchOnOwningRegion(CommandSender sender, String cmd, String tag, StringBuilder fb) {
-        java.util.concurrent.atomic.AtomicBoolean ok = new java.util.concurrent.atomic.AtomicBoolean(false);
-        java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
-        Runnable run = () -> {
-            try { ok.set(Bukkit.dispatchCommand(sender, cmd)); }
-            catch (Throwable th) { fb.append("EXC ").append(th); }
-            finally { done.countDown(); }
-        };
-        // 只有真的區域執行緒核心(Folia/EndRod)才繞 RegionScheduler。原廠 Paper 也有 getRegionScheduler(相容 API),
-        // 但它排回主執行緒,而本方法就跑在主執行緒上 —— 在這裡 await 等於自己等自己:每條卡 10 秒 TIMEOUT,
-        // 指令在快照之後才生效(2026-09-14 26.2-10 全關:17 條「沒回饋」、26 條正控制不成立,全是這個)。
-        if (!REGIONIZED) { run.run(); return ok.get(); }
-        try {
-            String[] xyz = tag.substring(tag.indexOf(':') + 1).split(",");
-            java.util.regex.Matcher m = java.util.regex.Pattern.compile("in minecraft:([a-z_]+)").matcher(cmd);
-            Object rs = Bukkit.class.getMethod("getRegionScheduler").invoke(null);
-            if (rs != null && m.find() && xyz.length == 3) {
-                World w = world(m.group(1));
-                int cx = Integer.parseInt(xyz[0]) >> 4, cz = Integer.parseInt(xyz[2]) >> 4;
-                rs.getClass().getMethod("execute", org.bukkit.plugin.Plugin.class, World.class, int.class, int.class, Runnable.class)
-                  .invoke(rs, this, w, cx, cz, run);
-                if (!done.await(10, java.util.concurrent.TimeUnit.SECONDS)) fb.append("TIMEOUT ");
-                return ok.get();
-            }
-        } catch (NoSuchMethodException ignored) {
-            // 原廠 Paper:沒有 RegionScheduler,直接跑
-        } catch (Throwable th) {
-            fb.append("SCHED-EXC ").append(th).append(" ");
-        }
-        run.run();
-        try { done.await(1, java.util.concurrent.TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
-        return ok.get();
+    private static final java.util.regex.Pattern DIM_IN_CMD = java.util.regex.Pattern.compile("in minecraft:([a-z_]+)");
+    /** tag 形如 kind:x,y,z → 目標 chunk 座標;不是這個形狀回 null。 */
+    private static int[] targetChunk(String tag) {
+        String[] xyz = tag.substring(tag.indexOf(':') + 1).split(",");
+        if (xyz.length != 3) return null;
+        return new int[]{Integer.parseInt(xyz[0]) >> 4, Integer.parseInt(xyz[2]) >> 4};
+    }
+    /** 指令對未載入的方塊會回「That position is not loaded」,先把目標 chunk 載入。 */
+    private void loadTarget(String tag, String cmd) {
+        int[] cxz = targetChunk(tag);
+        java.util.regex.Matcher m = DIM_IN_CMD.matcher(cmd);
+        if (cxz != null && m.find()) world(m.group(1)).getChunkAt(cxz[0], cxz[1]).load();
     }
 
     private World world(String dim) {

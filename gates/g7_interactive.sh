@@ -26,6 +26,10 @@ cp "$LC_LIB_DIR/plugins/lcops/LcOps.jar" "$LC_RIG/plugins/"
 cp "$OPS/lcops.txt" "$LC_RIG/plugins/LcOps/ops.txt"; cp "$OPS/cmds.txt" "$LC_RIG/plugins/LcOps/cmds.txt"
 awk '{print $2, $4, $5}' "$LC_FIXTURES_DIR/fixtures.tsv" > "$LC_RIG/plugins/LcOps/regions.txt"
 
+# 清掉 bot 上一輪的玩家存檔:上一輪若中途被打斷,背包會留著它拿走的物品,開箱封包會連背包一起送,
+# 帶複雜 component 的物品 bot 的舊協定解不開 ⟹ 每一箱都等到逾時(實測每箱從 0.7 秒變 4 秒)。
+find "$LC_RIG/world" -name "e8cc7192-12ae-31b6-9597-0c9a5d4df339*" -delete 2>/dev/null
+
 # bot 要有 op 才能下指令。全新的 rig 沒有 LcProbe 的 usercache,`/op LcProbe` 會失敗 ⟹
 # 直接寫 ops.json:離線模式的 UUID 是 UUIDv3(md5) of "OfflinePlayer:<名字>",可離線算出來。
 python3 - "$LC_RIG/ops.json" <<'PYEOF'
