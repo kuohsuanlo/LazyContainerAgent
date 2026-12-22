@@ -6,14 +6,14 @@
 
     <groupId>io.github.kuohsuanlo</groupId>
     <artifactId>LazyContainerAgent</artifactId>
-    <version>26.2-10</version>
+    <version>26.4.1-1</version>
     <packaging>jar</packaging>
     <name>LazyContainerAgent</name>
     <description>Lazy container item deserialization / skip-clean-save for plain Paper via a Java agent</description>
 
     <properties>
         <!-- agent 類別輸出 v21 bytecode(純 JDK + relocated ASM,於 Java 25 server 上跑無虞);
-             template 由 build.sh 另以 JDK 25 對 26.2 mojmap NMS(major69)編譯後注入 -->
+             template 由 build.sh 另以 JDK 25 對目標版 mojmap NMS(26.4.1 = major69)編譯後注入 -->
         <maven.compiler.release>21</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <asm.version>9.10.1</asm.version>

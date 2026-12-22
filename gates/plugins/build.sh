@@ -5,12 +5,14 @@
 LC_TIER=plugins
 . "$(cd "$(dirname "$0")/.." && pwd)/lib.sh"
 NMSCP="$(ls "$LC_REPO"/nms-lib/*.jar | tr '\n' ':')"
+rc=0    # 兩支都編完再一起回報:第一支失敗就離開的話,第二支編不編得過要等下一輪才知道
 for p in lccompare lcops; do
   d="$LC_LIB_DIR/plugins/$p"
   rm -rf "$d/out"; mkdir -p "$d/out"
-  javac -proc:none -nowarn -cp "$NMSCP" -d "$d/out" $(find "$d/src" -name '*.java') || { echo "編譯失敗 $p"; exit 1; }
+  javac -proc:none -nowarn -cp "$NMSCP" -d "$d/out" $(find "$d/src" -name '*.java') || { echo "編譯失敗 $p"; rc=1; continue; }
   cp "$d/res/plugin.yml" "$d/out/"
   jarname=$(grep '^name:' "$d/res/plugin.yml" | awk '{print $2}')
   ( cd "$d/out" && jar cf "$d/$jarname.jar" . )
   echo "  $d/$jarname.jar  $(md5sum "$d/$jarname.jar" | cut -c1-8)"
 done
+exit $rc

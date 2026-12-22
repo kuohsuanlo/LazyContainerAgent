@@ -22,7 +22,7 @@ cp "$LC_REPO/target/LazyContainerAgent.jar" "$LC_RIG/" || exit 1
 [ -f "${LC_CHUNKGUARD_JAR:-/nonexistent}" ] && cp "$LC_CHUNKGUARD_JAR" "$LC_RIG/ChunkGuardAgent.jar"
 # 收機械事件證據:核心不支援 tick freeze 時,世界會邊比邊動,要能分辨「誰動的」。
 # 支援 freeze 的核心上這支外掛不會記到任何東西,無害。
-bash "$LC_LIB_DIR/plugins/build.sh" >/dev/null 2>&1 || warn "測試外掛編譯失敗,將沒有機械事件證據"
+bash "$LC_LIB_DIR/plugins/build.sh" >/dev/null 2>&1 || fail "測試外掛編譯失敗 —— 沒有機械事件證據,差異無從解釋(先單獨跑 gates/plugins/build.sh)"
 rm -rf "$LC_RIG/plugins/LcOps"; mkdir -p "$LC_RIG/plugins/LcOps"
 cp "$LC_LIB_DIR/plugins/lcops/LcOps.jar" "$LC_RIG/plugins/" 2>/dev/null
 awk '{print $2, $4, $5}' "$LC_FIXTURES_DIR/fixtures.tsv" > "$LC_RIG/plugins/LcOps/regions.txt"

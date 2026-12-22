@@ -90,7 +90,7 @@ for label in sorted(C):
                               k, {'kind': 'DIFF', 'assert': {'all_empty': True}}, 'Modified block data')
     for k in grab(2):
         x, y, z = xyz(k); cmd(f'itemreplace:{k}', f'execute in minecraft:{dim} run item replace block {x} {y} {z} container.5 with minecraft:stone 3',
-                              k, {'kind': 'DIFF', 'assert': {'slot': 5, 'item': 'minecraft:stonex3'}}, 'Replaced a slot')
+                              k, {'kind': 'DIFF', 'assert': {'slot': 5, 'item': 'minecraft:stonex3'}}, 'Replaced ')   # 26.2「Replaced a slot at」/ 26.4「Replaced 1 slot(s) at」
     for k in grab(2):
         x, y, z = xyz(k); cmd(f'clone:{k}', f'execute in minecraft:{dim} run clone {x} {y} {z} {x} {y} {z} {x} 250 {z}', k, {'kind': 'SAME'}, 'Successfully cloned')
         e[key(x, 250, z)] = {'kind': 'EXTRA', 'assert': {'equals_source': k}}

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # 建置 LazyContainerAgent:
 #  1) mvn package      → agent 類別(Runtime/AgentMain/Transformer)+ shaded/relocated ASM + agent manifest
-#  2) javac template   → 對「真實 26.2 mojmap NMS」編譯 LazyContainerTemplate(產生正確的 NMS 符號 bytecode)
+#  2) javac template   → 對「真實的目標版 mojmap NMS」編譯 LazyContainerTemplate(產生正確的 NMS 符號 bytecode)
 #  3) jar uf           → 把 template .class 當 passive resource 注入 shaded jar(執行期只被讀 bytes、不被載入為類別)
-# 注意:26.2 NMS classfile = major69,template 必須用 JDK 25 編譯;nms-lib/ 放 26.2 mojmap server jar + 其 libraries。
+# 注意:26.4.1 NMS classfile = major69,template 必須用 JDK 25 編譯;nms-lib/ 放 26.4.1 mojmap server jar + 其 libraries。
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -56,4 +56,7 @@ if ! grep -q "違規 0 項" tools-out/policy.log; then
   echo "ERROR: bytecode 政策閘門未通過,jar 不得出貨" >&2
   exit 1
 fi
+echo "== 6. 版本閘門(tools/LinkCheck.java):template 用到的 NMS 成員在目標核心上全部存在 =="
+javac -proc:none -nowarn -cp "${ASMCP}target/classes" -d tools-out tools/LinkCheck.java
+java -cp "tools-out:${ASMCP}target/classes:template-out" LinkCheck "$(ls nms-lib/*mojmap*.jar nms-lib/paper-*.jar 2>/dev/null | head -1)"
 echo "DONE: $(readlink -f "$JAR")"

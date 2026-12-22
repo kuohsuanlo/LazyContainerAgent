@@ -192,7 +192,7 @@ napi = len([l for l in open(f'{opsdir}/lcops.txt').read().strip().split('\n') if
     f"API 操作全部 OK({sum(1 for l in lr if l.startswith('OK'))}/{napi})")
 cmd_lines = [l.split('\t', 1) for l in open(f'{opsdir}/cmds.txt').read().strip().split('\n') if l]
 WANT = {'datamod': 'Modified block data', 'setblock': 'Changed the block', 'itemsx': 'Modified block data',
-        'itemreplace': 'Replaced a slot', 'clone': 'Successfully cloned', 'loot': 'Modified block data',
+        'itemreplace': 'Replaced ', 'clone': 'Successfully cloned', 'loot': 'Modified block data',
         'slot40': 'Modified block data'}
 cmd_fail = []; canary_ok = canary_n = 0
 for tag, text in cmd_lines:

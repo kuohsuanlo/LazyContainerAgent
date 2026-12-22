@@ -49,4 +49,14 @@ elif timeout 20 ssh -o BatchMode=yes -o ConnectTimeout=8 "$LC_FLEET_HOST" true 2
 else
   fail "連不上素材來源 $LC_FLEET_HOST;沒有艦隊存取就設 LC_FIXTURES_LOCAL=1 自備素材(見 gates/README.md)"
 fi
+# 素材必須已經是目標版格式。舊格式會在載入途中被核心升級,差異就分不清是升級還是 agent 造成的;
+# 有人為了消掉那種假紅去放寬比對,就會連真的掉物一起蓋掉。要刻意測「舊世界直接升級」時設 LC_ALLOW_OLD_FIXTURES=1。
+want_dv=$(echo "${vj:-}" | grep -oE '"world_version": *[0-9]+' | grep -oE '[0-9]+$')
+for f in $(fixtures_each); do
+  p="$LC_FIXTURES_DIR/$(fx_label "$f")/$(fx_reg "$f").mca"; [ -f "$p" ] || continue
+  dv=$(python3 "$LC_LIB_DIR/py/dataversion.py" "$p" 2>/dev/null)
+  if [ "$dv" = "$want_dv" ]; then ok "素材 $(fx_label "$f") 的 DataVersion = $dv"
+  elif [ "${LC_ALLOW_OLD_FIXTURES:-0}" = "1" ]; then warn "素材 $(fx_label "$f") 是舊格式 $dv(目標 $want_dv)——本輪刻意測舊世界升級"
+  else fail "素材 $(fx_label "$f") 的 DataVersion 是「$dv」,目標版是 $want_dv(先升級素材,見 gates/UPGRADE.md 第 0 步)"; fi
+done
 tier_verdict

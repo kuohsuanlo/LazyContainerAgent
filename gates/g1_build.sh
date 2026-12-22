@@ -13,6 +13,8 @@ unzip -p "$JAR" META-INF/MANIFEST.MF 2>/dev/null | grep -q 'Premain-Class' && ok
 ver=$(unzip -p "$JAR" META-INF/MANIFEST.MF 2>/dev/null | grep -i 'Implementation-Version' | tr -d '\r' | awk '{print $2}')
 pomver=$(grep -m1 '<version>' pom.xml | sed 's/.*<version>\(.*\)<\/version>.*/\1/')
 [ -n "$ver" ] && [ "$ver" = "$pomver" ] && ok "版本字串一致 jar=$ver pom=$pomver" || fail "版本字串不一致 jar=$ver pom=$pomver"
+case "$pomver" in "$LC_MC_VERSION"-*) ok "版本號以目標版本 $LC_MC_VERSION 開頭(各版的 jar 不可互換,檔名與 log 要分得出來)";; *) fail "版本號 $pomver 沒有以 $LC_MC_VERSION- 開頭";; esac
+grep -q "LINKCHECK 缺 0 項" "$LC_OUT/build.log" 2>/dev/null && ok "版本閘門:template 用到的 NMS 成員全部存在" || fail "版本閘門沒過(見 $LC_OUT/build.log)"
 nasm=$(unzip -l "$JAR" | grep -c 'io/github/kuohsuanlo/lazycontainer/asm/')
 [ "${nasm:-0}" -gt 100 ] && ok "ASM 已 relocate 進 jar($nasm 個類別)" || fail "jar 內找不到 relocate 後的 ASM($nasm)"
 tmpl=$(mktemp); unzip -p "$JAR" io/github/kuohsuanlo/lazycontainer/LazyContainerTemplate.class > "$tmpl" 2>/dev/null

@@ -4,18 +4,27 @@ import java.io.InputStream;
 import java.lang.instrument.ClassFileTransformer;
 import java.security.ProtectionDomain;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.Handle;
 import org.objectweb.asm.Label;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.commons.ClassRemapper;
 import org.objectweb.asm.commons.SimpleRemapper;
+import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.FieldInsnNode;
 import org.objectweb.asm.tree.FieldNode;
+import org.objectweb.asm.tree.InvokeDynamicInsnNode;
+import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 
 /**
@@ -70,6 +79,9 @@ public final class LazyContainerTransformer implements ClassFileTransformer {
     private volatile List<FieldNode> spliceFields;
     private volatile List<MethodNode> spliceMethods;
 
+    /** 版本閘門的判定:0=還沒查、1=可以織入、2=版本不符(整支 agent 停用)。只查一次。 */
+    private volatile int linkState;
+
     /**
      * premain 時呼叫:預先載入 template 成員,回傳是否就緒。
      * <p><b>為什麼 leaf/hopper 的閘門必須看「template 就緒」而不是「base 已 splice」</b>:
@@ -104,6 +116,9 @@ public final class LazyContainerTransformer implements ClassFileTransformer {
             return null;
         }
         try {
+            if (isTarget(className) && !linkOk(loader)) {
+                return null;    // 版本不符:五個目標類別全部維持原版(只停一半會 NoSuchMethodError)
+            }
             if (BASE.equals(className)) {
                 return spliceBase(classfileBuffer);
             }
@@ -126,6 +141,143 @@ public final class LazyContainerTransformer implements ClassFileTransformer {
             t.printStackTrace();
         }
         return null;
+    }
+
+    // ───────────────────────────── 版本閘門(26.4.1-1)─────────────────────────────
+
+    private static boolean isTarget(String className) {
+        return BASE.equals(className) || CHEST.equals(className) || BARREL.equals(className)
+                || SHULKER.equals(className) || HOPPER.equals(className);
+    }
+
+    /**
+     * 第一次要改寫任何目標類別時,先確認 template 用到的每一個 NMS 方法/欄位在**這個核心**上真的存在。
+     *
+     * <p><b>為什麼需要</b>:26.2 編的 jar 掛到 26.4.1 上開機完全正常(五個類別都改寫成功、無 VerifyError),
+     * 因為少掉的那個方法({@code TagValueOutput.createWithContext(…, HolderLookup.Provider)},26.4 改成
+     * {@code HolderGetter.Provider})只在 shadow 模式存檔時才會連結——到那時 NoSuchMethodError 會讓
+     * <b>整個 chunk 寫不進硬碟</b>,只留一行 log。版本不符必須在開機時就大聲停用,不能等到存檔。</p>
+     */
+    private synchronized boolean linkOk(ClassLoader loader) {
+        if (linkState == 0) {
+            int state = 1;
+            try {
+                List<String> bad = linkProblems(loader);
+                if (bad == null) {
+                    System.err.println("[LazyContainer] WARN: cannot read server classes; version check skipped");
+                } else if (!bad.isEmpty()) {
+                    state = 2;
+                    System.err.println("[LazyContainer] FATAL: this jar was built for a different server version — "
+                            + "agent DISABLED, containers behave as vanilla. Missing on this server:");
+                    for (String b : bad) {
+                        System.err.println("[LazyContainer]   " + b);
+                    }
+                }
+            } catch (Throwable t) {
+                System.err.println("[LazyContainer] WARN: version check failed (" + t + "); continuing without it");
+            }
+            linkState = state;
+        }
+        return linkState == 1;
+    }
+
+    /**
+     * template 參照的 {@code net.minecraft.*} 成員中,在 loader 看得到的核心裡找不到的那些;空 = 全部相容。
+     * 連 BaseContainerBlockEntity 都讀不到(loader 不給資源)時回傳 {@code null} = 無法判斷。
+     * 只讀 class 檔 bytes,不載入任何類別(這裡跑在類別載入途中)。
+     */
+    public List<String> linkProblems(ClassLoader loader) {
+        loadSpliceMembers();
+        Map<String, ClassNode> cache = new HashMap<>();
+        if (spliceMethods == null || readClass(loader, BASE, cache) == null) {
+            return null;
+        }
+        Set<String> seen = new HashSet<>();
+        List<String> bad = new ArrayList<>();
+        for (MethodNode m : spliceMethods) {
+            for (AbstractInsnNode insn : m.instructions) {
+                if (insn instanceof MethodInsnNode mi) {
+                    checkRef(loader, cache, seen, bad, mi.owner, mi.name, mi.desc);
+                } else if (insn instanceof FieldInsnNode fi) {
+                    checkRef(loader, cache, seen, bad, fi.owner, fi.name, fi.desc);
+                } else if (insn instanceof InvokeDynamicInsnNode indy) {
+                    for (Object arg : indy.bsmArgs) {
+                        if (arg instanceof Handle h) {
+                            checkRef(loader, cache, seen, bad, h.getOwner(), h.getName(), h.getDesc());
+                        }
+                    }
+                }
+            }
+        }
+        return bad;
+    }
+
+    private static void checkRef(ClassLoader loader, Map<String, ClassNode> cache, Set<String> seen,
+                                 List<String> bad, String owner, String name, String desc) {
+        if (!owner.startsWith("net/minecraft/") || name.startsWith(PREFIX)) {
+            return;    // JDK / agent 自己的類別,或即將被 splice 進去的成員
+        }
+        String ref = owner + "#" + name + desc;
+        if (seen.add(ref) && Boolean.FALSE.equals(hasMember(loader, cache, owner, name, desc))) {
+            bad.add(ref);
+        }
+    }
+
+    /** TRUE=找到;FALSE=整條繼承鏈都讀得到而且確定沒有;null=鏈上有讀不到的類別,無法判斷。 */
+    private static Boolean hasMember(ClassLoader loader, Map<String, ClassNode> cache,
+                                     String owner, String name, String desc) {
+        ClassNode c = readClass(loader, owner, cache);
+        if (c == null) {
+            return owner.startsWith("net/minecraft/") ? Boolean.FALSE : null;
+        }
+        if (desc.charAt(0) == '(') {
+            for (MethodNode m : c.methods) {
+                if (m.name.equals(name) && m.desc.equals(desc)) {
+                    return Boolean.TRUE;
+                }
+            }
+        } else {
+            for (FieldNode f : c.fields) {
+                if (f.name.equals(name) && f.desc.equals(desc)) {
+                    return Boolean.TRUE;
+                }
+            }
+        }
+        List<String> parents = new ArrayList<>(c.interfaces);
+        if (c.superName != null) {
+            parents.add(c.superName);
+        }
+        Boolean result = Boolean.FALSE;
+        for (String p : parents) {
+            Boolean r = hasMember(loader, cache, p, name, desc);
+            if (Boolean.TRUE.equals(r)) {
+                return r;
+            }
+            if (r == null) {
+                result = null;
+            }
+        }
+        return result;
+    }
+
+    private static ClassNode readClass(ClassLoader loader, String name, Map<String, ClassNode> cache) {
+        if (cache.containsKey(name)) {
+            return cache.get(name);
+        }
+        ClassNode node = null;
+        String res = name + ".class";
+        try (InputStream in = loader == null ? ClassLoader.getSystemResourceAsStream(res)
+                : loader.getResourceAsStream(res)) {
+            if (in != null) {
+                node = new ClassNode();
+                new ClassReader(in.readAllBytes()).accept(node,
+                        ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+            }
+        } catch (java.io.IOException e) {
+            node = null;
+        }
+        cache.put(name, node);
+        return node;
     }
 
     // ───────────────────────────── base splice ─────────────────────────────
@@ -254,6 +406,10 @@ public final class LazyContainerTransformer implements ClassFileTransformer {
         if (hooked[0] == 0) {
             System.err.println("[LazyContainer] hopper hook: no matching method (fork changed shape?) — leaving vanilla");
             return null;
+        }
+        if (hooked[0] != 2) {
+            System.err.println("[LazyContainer] hopper hook: only " + hooked[0]
+                    + " of 2 methods matched (fork changed shape?) — the other stays vanilla");
         }
         System.out.println("[LazyContainer] hooked " + hooked[0] + " hopper check(s) (summary fast-path)");
         return cw.toByteArray();

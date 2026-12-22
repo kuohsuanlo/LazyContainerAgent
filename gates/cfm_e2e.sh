@@ -6,7 +6,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 export LC_GATE_HOME="${LC_GATE_HOME:-/home/logocat/_lcgate}"
-. gates/config.env; . gates/versions/26.2.env; . gates/lib.sh
+. gates/config.env; . gates/lib.sh
 PLUGIN_JAR="$1"; FIXTURE="$2"
 export LC_OUT="${LC_OUT:-$LC_GATE_HOME/out/cfm-$(date +%Y%m%d-%H%M%S)-$(basename "$LC_RIG")}"; mkdir -p "$LC_OUT"
 export LC_RESULT="$LC_OUT/result.txt"; : > "$LC_RESULT"

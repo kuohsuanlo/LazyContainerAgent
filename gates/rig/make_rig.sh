@@ -21,6 +21,10 @@ sed "s/%PORT%/$LC_RIG_PORT/" "$LC_LIB_DIR/rig/server.properties.tmpl" > "$LC_RIG
 for j in "$LC_VIA_DIR"/ViaVersion*.jar "$LC_VIA_DIR"/ViaBackwards*.jar; do
   [ -f "$j" ] && cp -n "$j" "$LC_RIG/plugins/"
 done
+# 缺 Via 時測試客戶端會連不進來,而且到 G7 才看得到 —— 在這裡就講清楚。
+for n in ViaVersion ViaBackwards; do
+  ls "$LC_RIG/plugins/$n"*.jar >/dev/null 2>&1 || { echo "缺 $n(LC_VIA_DIR=$LC_VIA_DIR 裡沒有)"; exit 1; }
+done
 # 第一次啟動:解壓 libraries、生成平坦世界,然後停機
 if [ ! -d "$LC_RIG/world" ]; then
   echo "== 首次啟動(生成世界)=="

@@ -138,10 +138,16 @@ public final class LcComparePlugin extends JavaPlugin {
         // ⚠ 身分**不含** minecraft:container:巢狀內容已經被 addToMultiset 分開計算了,
         // 身分再包含它就是重複計算——一個裝滿的界伏盒被倒空時,身分會從「裝著 X 的界伏盒」
         // 變成「空界伏盒」,帳面上看起來是一種消失、另一種出現,但實際只是內容換了層級。
-        s.getComponentsPatch().entrySet().forEach(en -> {
-            String k = String.valueOf(en.getKey());
-            if (!k.contains("container")) parts.add(k + "=" + String.valueOf(en.getValue()));
-        });
+        // split() 是 26.2 與 26.4 都有的公開方法(26.4 拿掉了 entrySet()、內部值也不再是 Optional)。
+        net.minecraft.core.component.DataComponentPatch.SplitResult sp = s.getComponentsPatch().split();
+        for (net.minecraft.core.component.TypedDataComponent<?> c : sp.added()) {
+            String k = String.valueOf(c.type());
+            if (!k.contains("container")) parts.add(k + "=" + c.value());
+        }
+        for (net.minecraft.core.component.DataComponentType<?> t : sp.removed()) {
+            String k = String.valueOf(t);
+            if (!k.contains("container")) parts.add("!" + k);
+        }
         Collections.sort(parts);
         String comps = String.join(",", parts);
         byte[] h = MessageDigest.getInstance("MD5").digest(comps.getBytes("UTF-8"));
