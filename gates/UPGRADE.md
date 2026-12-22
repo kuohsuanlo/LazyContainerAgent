@@ -1,4 +1,4 @@
-# 換版 runbook(26.2 → 26.3 → …)
+# 換版 runbook(26.2 → 26.4.1 → …)
 
 > ⚠ **2026-09-12 revert:runtime 已退回 26.2-2(commit 8f6b40b),#261 直寫與其後的 keep raw / 寫入保真 / 守門 / SAFE MODE / 故障注入全部拔除。**
 > 原因:26.2-5/7/8 三個版本上線都發生無帳本痕跡的大面積容器清空(09-08 s3;09-12 s3+s37),26.2-2 無事。根因未破,服主裁示不要這個功能。
@@ -19,8 +19,9 @@
 
 **所以換版是「重跑」不是「重寫」**:建這套東西花了幾天,重跑一輪約兩小時。
 
-而且它壞的方式是**大聲的**:版本不符會在開機或第一次載箱子時丟 `VerifyError`/`NoSuchMethodError`,
-那台起不來,而不是靜默改壞資料。這是刻意換來的安全邊界。
+而且它壞的方式是**大聲的**:26.4.1-1 起,template 用到的 NMS 成員在這個核心上少任何一個,開機就整支停用並列出缺哪個。
+這道閘門是 26.4.1 換版時補的:26.2 的 jar 掛到 26.4.1 開機毫無警訊,開 shadow 存檔才丟 `NoSuchMethodError`,整個 chunk 寫不進硬碟。
+離線版:`LinkCheck`(`build.sh` 第 6 步會跑)。
 
 ## 危險度排序(哪一項最可能被新版改壞)
 
@@ -62,6 +63,18 @@ bash gates/rig/make_rig.sh --fresh
 - `LC_BOT_PROTOCOL`:`minecraft-protocol` 支援到的最高版本(通常落後正式版一兩個小版);rig 掛 ViaVersion + **ViaBackwards** 翻譯。
   兩個都要,只裝 ViaVersion 連不上。
 - `LC_FIXTURES`:艦隊上真的存在的大倉庫 region。想換素材,用 `tools/scan_containers.py` 找容器最密的 region。
+
+**素材要先升級到目標版的 DataVersion**(26.4.1 換版時補)。艦隊還在舊版時抓回來的 region 是舊格式,核心會在載入途中升級內容
+(例:26.4 會移除地圖的 `map_color`),直接拿去比會假紅。做法是跑兩輪:
+
+```bash
+# 第一輪:舊素材直接上新核心(= 正式站升級當下會走的路),V 與 A 都跑
+LC_ALLOW_OLD_FIXTURES=1 LC_RUN_ID=upgrade bash gates/run.sh --version $V --tiers G0,G4 --keep-fixtures
+# 第二輪:用第一輪「不掛 agent」的輸出當素材,跑完整 G0–G8
+mkdir -p /tmp/fx-new && cp -r <LC_OUT>/g4/V/* /tmp/fx-new/ && LC_FIXTURES_DIR=/tmp/fx-new bash gates/run.sh --version $V --keep-fixtures
+```
+
+第一輪有差異時要拿 V 的輸出當基準(原版自己也會改寫),**不要放寬比對**。
 
 ```bash
 bash gates/run.sh --version $V --tiers G0     # 只驗環境。這關紅就不要往下走

@@ -6,7 +6,7 @@
 [中文](README.md) ｜ **English**
 
 > **A Java agent that lazily deserializes container items, and writes untouched containers back byte-for-byte.**
-> Built for **Paper 26.2**. It removes two pieces of wasted work that cause Minecraft server lag: unpacking every chest's items from NBT on chunk load, and re-packing them on unload.
+> Built for **Paper 26.4.1**. It removes two pieces of wasted work that cause Minecraft server lag: unpacking every chest's items from NBT on chunk load, and re-packing them on unload.
 
 > *Keywords: Minecraft, Paper, performance, lag, TPS, chunk loading, container/chest/barrel/shulker box, NBT deserialization, data components, map art, Java agent, ASM, optimization, spark profiler.*
 
@@ -15,16 +15,17 @@
 ⚠️ **This is a Java agent, NOT a plugin** — attach it with `-javaagent:`. **Do not drop it in `plugins/`** (it does nothing there).
 
 > 🔒 **Version-sensitive (read first)**
-> This agent weaves bytecode **directly into Paper 26.2 / Java 25** internals (template classfile major 69). It is **version-locked**.
-> - **For Paper 26.2 + Java 25 only.** Do not use it on any other Minecraft or Java version.
+> This agent weaves bytecode **directly into Paper 26.4.1 / Java 25** internals (template classfile major 69). It is **version-locked**.
+> - **`26.4.1-x` jars are for Paper 26.4.1 + Java 25 only; use `26.2-10` on Paper 26.2. They are not interchangeable.** Do not use it on any other Minecraft or Java version.
 > - Porting requires: ① recompile `template/` against the matching NMS, ② bump ASM to read the target classfile version, ③ re-validate with shadow mode.
-> - On a version mismatch it **throws on boot or on the first container load** (`VerifyError` / `NoSuchMethodError`). This is a deliberate **fail-stop**: it never silently corrupts or loses data, but the node will not start — so test in a staging environment first.
+> - On a version mismatch, **26.4.1-1 and later disable themselves at boot**: before touching any target class the agent checks that every NMS member its template uses exists on this server; if one is missing it logs `agent DISABLED` with the list, and containers behave as vanilla.
+> - ⚠️ **Jars up to 26.2-10 lack this check and must not be used on 26.4.1**: they boot cleanly, but with `shadow` on a save throws `NoSuchMethodError` and the **whole chunk is not written to disk**. Swap the jar in the same step as the server core.
 
 ---
 
 ## Quick start
 
-> Requires **Paper 26.2 + Java 25**.
+> Requires **Paper 26.4.1 + Java 25**.
 
 **1. Drop the jar** somewhere the node can see it (next to your server jar is easiest). **Not** in `plugins/` — it's a Java agent, not a plugin.
 
@@ -177,7 +178,7 @@ bash build.sh   # needs JDK 25 (see note below); outputs target/LazyContainerAge
 
 Needs `nms-lib/` (your Paper server core's NMS — Minecraft's internal server code — compile-time libraries, for `template/` to compile against the real NMS). Not committed to git — place it before building.
 
-Steps: ① `mvn package` (compiles the agent's own classes, bundles + relocates its ASM dependency into the jar, and writes the manifest) → ② `javac` compiles `template/` against the real NMS source — **this step needs JDK 25**, because it has to produce bytecode matching the Paper 26.2 server's Java 25 runtime; the agent's own classes target a more broadly-compatible JDK 21 bytecode level, but the whole build is run under JDK 25 (`build.sh` sets this for you) → ③ `jar uf` injects the compiled template `.class` file into the jar as plain data — at runtime only its raw bytes are ever read, it is never actually loaded as a class.
+Steps: ① `mvn package` (compiles the agent's own classes, bundles + relocates its ASM dependency into the jar, and writes the manifest) → ② `javac` compiles `template/` against the real NMS source — **this step needs JDK 25**, because it has to produce bytecode matching the Paper 26.4.1 server's Java 25 runtime; the agent's own classes target a more broadly-compatible JDK 21 bytecode level, but the whole build is run under JDK 25 (`build.sh` sets this for you) → ③ `jar uf` injects the compiled template `.class` file into the jar as plain data — at runtime only its raw bytes are ever read, it is never actually loaded as a class.
 
 ## Deployment
 
@@ -217,7 +218,7 @@ The boot log should show:
 ## Limitations
 
 - **Benefit depends on containers being untouched.** Churn / idle storage (load → nobody touches → unload) wins big; a busy hopper/comparator sorting hall materializes containers, so the pure savings shrink (the main benefit there becomes "spread the load-time spike out"). The sibling project **ChunkForceManager** complements this from the other end (stop chunks from repeatedly loading/unloading in the first place).
-- **Version-locked** to Paper 26.2 / Java 25 (template classfile major version 69). A mismatch fails loudly (VerifyError/NoSuchMethod), never silently.
+- **Version-locked** to Paper 26.4.1 / Java 25 (template classfile major version 69). From 26.4.1-1 a mismatch disables the whole agent at boot and lists the missing members; 26.2-10 and older have no such check and must not be used on 26.4.1.
 - Does **not** save disk I/O or GC — only the pack/unpack CPU.
 
 ---

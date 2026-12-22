@@ -3,25 +3,26 @@
 **中文** ｜ [English](README.en.md)
 
 > **箱子物品「延遲反序列化(不急著把資料拆解成遊戲內物件,拖到真的要用才拆)+ 沒碰過就原樣寫回」的 Java agent。**
-> 針對 Paper 26.2,把 chunk(遊戲世界切成一塊一塊的地圖區域,伺服器以此為單位載入/卸載)載入時「立刻把每個箱子的物品從 NBT(Minecraft 儲存物品/方塊資料的二進位格式)解包」與卸載時「重新打包」這兩筆白工砍掉。
+> 針對 Paper 26.4.1,把 chunk(遊戲世界切成一塊一塊的地圖區域,伺服器以此為單位載入/卸載)載入時「立刻把每個箱子的物品從 NBT(Minecraft 儲存物品/方塊資料的二進位格式)解包」與卸載時「重新打包」這兩筆白工砍掉。
 
 🧠 **經 Claude Fable 5 對抗審計**(49 個獨立 agent 分工找碴+交叉反駁,詳見 [`FABLE5-AUDIT.md`](FABLE5-AUDIT.md)):14 條發現全數逐一核實、0 條被推翻;確認**記憶體有界不洩漏、存檔淨省不做白工、正常玩家操作零掉物風險**;找到並已修復一個需要管理員指令才會踩到的邊角漏洞(容器複製/直接改存檔資料時可能共用到同一份資料)。
 
 ⚠️ **這不是外掛(plugin),是 Java agent** —— 用 `-javaagent:` 掛在 JVM 上,**不要丟 `plugins/`**(丟了沒用)。
 
 > 🔒 **版本敏感(務必先讀)**
-> 本 agent 以 bytecode **直接織入 Paper 26.2 / Java 25** 的內部類別(template classfile major 69),屬**版本綁死**的工具。
-> - **僅適用於 Paper 26.2 + Java 25。** 任何其他 Minecraft 版本或 Java 版本,**一律不要直接套用**。
+> 本 agent 以 bytecode **直接織入 Paper 26.4.1 / Java 25** 的內部類別(template classfile major 69),屬**版本綁死**的工具。
+> - **`26.4.1-x` 的 jar 僅適用於 Paper 26.4.1 + Java 25;Paper 26.2 請用 `26.2-10`。兩者不可互換。** 任何其他 Minecraft 版本或 Java 版本,**一律不要直接套用**。
 > - 換版必須:① 以對應版本的 NMS 重新編譯 `template/`、② 將 ASM 升級到能解析目標 classfile 版本、③ 重新以 shadow 模式驗證。
-> - 版本不符時會在**開機或首次載入箱子時直接拋出例外**(`VerifyError` / `NoSuchMethodError`)。這是**刻意的「安全停機」設計——絕不會靜默改壞或弄丟資料**,但該節點會無法啟動,因此**務必先在測試環境驗證**再上線。
+> - 版本不符時:**26.4.1-1 起由版本閘門在開機時擋下**——第一次改寫目標類別前,先核對 template 用到的每一個 NMS 方法/欄位在這個核心上都存在,缺任何一個就**整支停用**(容器完全照原版運作),log 印 `agent DISABLED` 並列出缺哪個。
+> - ⚠️ **26.2-10 以前的 jar 沒有這道閘門,不可拿到 26.4.1 用**:開機看起來完全正常,但開著 `shadow` 存檔時會丟 `NoSuchMethodError`,**整個 chunk 寫不進硬碟**。換核心時要在同一步換掉 jar。
 > - 測試素材(region / 物品 dump)為目標版格式,請勿在其他版本載入。
-> - 26.2 實機測試報告:[`docs/test-reports/26.2.md`](docs/test-reports/26.2.md)。
+> - 實機測試報告:[`26.4.1`](docs/test-reports/26.4.1.md)、[`26.2`](docs/test-reports/26.2.md)。26.4.1 改了什麼、升級時要注意什麼:[`RELEASE-NOTE-26.4.1-1.md`](RELEASE-NOTE-26.4.1-1.md)。
 
 ---
 
 ## 快速上手
 
-> 前提:**Paper 26.2 + Java 25**(其他版本請先看上面的「版本敏感」)。
+> 前提:**Paper 26.4.1 + Java 25**(其他版本請先看上面的「版本敏感」)。
 
 **1. 放 jar** —— 把 `LazyContainerAgent.jar` 放到節點看得到的位置(跟你的伺服器 jar 放同一層最省事)。**不要丟進 `plugins/`**:它是 Java agent、不是外掛,丟了沒作用。
 
@@ -106,7 +107,7 @@ vanilla 載入一個放滿地圖畫/唱片的箱子,光把物品從 NBT 解出�
 ## 一個箱子的一生:從讀取到存檔的時間序列
 
 以下按**真實發生順序**走一遍。括號裡是程式碼位置,想自己查證用。
-現行版本是 **26.2-2**(`26.2-9` 是同一份程式、只換版本字串)。
+現行版本是 **26.4.1-1**:執行邏輯與 26.2-10 相同(= 26.2-2 加上分段 raw 與 chunk 權重),只是對 26.4.1 重編並加上版本閘門。
 
 ### ① chunk 從硬碟讀進來
 
@@ -266,7 +267,7 @@ ChunkForceManager 做的是把次數壓下來。
 開機 log 應該有這三行:
 
 ```
-[LazyContainer] spliced 6 fields + 18 methods into BaseContainerBlockEntity
+[LazyContainer] spliced 7 fields + 19 methods into BaseContainerBlockEntity
 [LazyContainer] transformed leaf .../ChestBlockEntity
 [LazyContainer] agent installed (transformer registered)
 ```
@@ -431,7 +432,7 @@ bash gates/run.sh --version 26.3        # 換版
 | G7 互動對抗 | 真 bot + 外掛 API + 指令 + 漏斗,單一 FINAL VERDICT |
 | G8 出貨物件 | 版本字串、文件、交付夾 |
 
-換版(26.2 → 26.3 → …)照 [`gates/UPGRADE.md`](gates/UPGRADE.md) 走:**測試資產是版本無關的基礎建設,換版是「重跑」不是「重寫」**。
+換版(26.2 → 26.4.1 → …)照 [`gates/UPGRADE.md`](gates/UPGRADE.md) 走:**測試資產是版本無關的基礎建設,換版是「重跑」不是「重寫」**。
 
 ---
 
@@ -443,7 +444,7 @@ bash build.sh        # 需要 JDK 25(見下);產出 target/LazyContainerAgent.ja
 需要 `nms-lib/`(你的伺服器核心 Paper 的 NMS 編譯相依 libraries,供 `template/` 對真實 NMS 編譯;NMS = Minecraft 伺服器內部程式碼)。
 此目錄不入 git(太大、含 Mojang/Paper 產物),建置前自行放好。
 
-流程:① `mvn package`(編出 agent 本體類別 + 把 ASM 這個依賴打包重定位進 jar + 產生 manifest)→ ② `javac` 把 template 對真實 NMS 原始碼編譯(這步**必須用 JDK 25**,因為要編出跟 26.2 伺服器相符的 bytecode 版本;agent 本體類別編譯目標是相容性較廣的 JDK 21 格式,但整個編譯流程統一用 JDK 25 跑,`build.sh` 已內建這個設定)→ ③ `jar uf` 把 template 編出來的 `.class` 檔當成「純資料」塞進 jar(執行期只會被讀取原始 bytes,不會真的被當一個類別載入)。
+流程:① `mvn package`(編出 agent 本體類別 + 把 ASM 這個依賴打包重定位進 jar + 產生 manifest)→ ② `javac` 把 template 對真實 NMS 原始碼編譯(這步**必須用 JDK 25**,因為要編出跟 26.4.1 伺服器相符的 bytecode 版本;agent 本體類別編譯目標是相容性較廣的 JDK 21 格式,但整個編譯流程統一用 JDK 25 跑,`build.sh` 已內建這個設定)→ ③ `jar uf` 把 template 編出來的 `.class` 檔當成「純資料」塞進 jar(執行期只會被讀取原始 bytes,不會真的被當一個類別載入)。
 
 ---
 
@@ -463,7 +464,7 @@ java -Xms8000M -Xmx8000M \
 開機 log 應出現:
 ```
 [LazyContainer] LazyContainerAgent —— crafted by 廢土貓大 LogoCat · 廢土 · mcfallout.net
-[LazyContainer] spliced 6 fields + 18 methods into BaseContainerBlockEntity
+[LazyContainer] spliced 7 fields + 19 methods into BaseContainerBlockEntity
 [LazyContainer] transformed leaf .../ChestBlockEntity
 [LazyContainer] agent installed (transformer registered) [SHADOW mode]
 ```
@@ -516,7 +517,7 @@ java -Xms8000M -Xmx8000M \
 ## 限制與注意
 
 - **益處依賴「箱子沒被碰」**:churn / 閒置儲存(載入→沒人碰→卸載)大勝;**活躍的漏斗/比較器分類倉**會把箱子 ensure 掉,純省比例變小(主要益處變成「把載入尖峰打散」)。姊妹專案 **ChunkForceManager** 從「別讓 chunk 反覆載卸」那端互補。
-- **版本綁定**:Paper **26.2 / Java 25**(template major 69)。換版需用對應 NMS 重編 `template/`,並把 ASM 升到能讀目標 classfile 版本。版本不符會在開機/首次載箱子時**大聲報錯**(VerifyError/NoSuchMethod),不會靜默毀資料。詳見下方「版本敏感(務必先讀)」。
+- **版本綁定**:Paper **26.4.1 / Java 25**(template major 69)。換版需用對應 NMS 重編 `template/`,並把 ASM 升到能讀目標 classfile 版本。26.4.1-1 起版本不符會在開機時整支停用並印出缺少的成員;26.2-10 以前的 jar 沒有這道檢查,不可用在 26.4.1。詳見下方「版本敏感(務必先讀)」。
 - 不影響:loot table 箱子(走另一條路徑,正交)、雙箱 CompoundContainer(委派到子箱 getItems,已守)。
 - **多執行緒核心(EndRod / Folia 系)**:26.2-1 以前假設「載入/tick/卸載皆主執行緒」,那個假設**只在純 Paper 成立**——EndRod 的 PIW(R39)允許插件執行緒讀活體容器,舊版因此有真實的半填視窗。26.2-2 起 `pending` 為 volatile、`ensure()` 填完才翻旗標、四條狀態路徑全進 monitor,**在單主緒與多執行緒核心上都正確**。見上方「跨執行緒鐵律」。
 
@@ -544,6 +545,7 @@ build.sh  pom.xml  nms-lib/(不入 git)
 FINDINGS.md           反編譯確認的事實 + 設計定案 + 風險分析
 ADVERSARIAL-REVIEW.md 對抗審查報告(8 失效模式,12 agent)
 FABLE5-AUDIT.md        Fable 5 二輪對抗審計(49 agent,含記憶體/掉物三問結論)
+RELEASE-NOTE-26.4.1-1.md 移植到 26.4.1:改了什麼、版本閘門、升級注意事項
 RELEASE-NOTE-26.2-2.md 跨執行緒視窗(A1)+ 摘要非數值 Slot(A2)的根因、JMM 論證、紅/綠證據
 TESTING.md            怎麼自己測(自動 round-trip / 手動玩測 / 真實世界副本驗 shadow)
 ```

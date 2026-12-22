@@ -35,8 +35,16 @@ client.on('error', e => { parseErrors++; if (parseErrors <= 5) log('BOT-ERROR(�
 client.on('kick_disconnect', p => { log('BOT-KICK ' + JSON.stringify(p).slice(0, 300)); stats.kicked = true; finish(2); });
 client.on('disconnect', p => { log('BOT-DISC ' + JSON.stringify(p).slice(0, 300)); stats.kicked = true; finish(2); });
 client.on('login', () => log('BOT-LOGIN ok'));
+// 兩件事都是真客戶端會做、26.2 不做也能過、26.4 起不做就開不了箱(伺服器不報錯,只是沒反應):
+//  1. 載入完世界送 player_loaded;沒送之前伺服器會丟掉所有互動封包。換維度(respawn)後再送一次。
+//  2. teleport_confirm 之後緊接著送一次自己的位置。26.4 的「傳送確認」封包要帶座標,ViaVersion 是拿下一個移動封包湊出來的;
+//     不送的話伺服器會一直停在「等傳送確認」,點箱子只回方塊更新、不開窗。
+let needLoaded = true;
+client.on('respawn', () => { needLoaded = true; });
 client.on('position', p => {
   if (p.teleportId !== undefined) client.write('teleport_confirm', { teleportId: p.teleportId });
+  client.write('position_look', { x: p.x, y: p.y, z: p.z, yaw: 0, pitch: 0, flags: { onGround: false, hasHorizontalCollision: false } });
+  if (needLoaded) { needLoaded = false; client.write('player_loaded', {}); }
   if (posWaiter) { const r = posWaiter; posWaiter = null; r(p); }
 });
 client.on('open_window', p => { if (winWaiter) { const r = winWaiter; winWaiter = null; r(p); } });
@@ -135,7 +143,12 @@ async function run() {
       else if (o.op === 'open' || o.op === 'pickput' || o.op === 'move' || o.op === 'take') {
         let w;
         try { w = await openAt(o.dim, o.x, o.y, o.z); }
-        catch (e) { stats.openFail++; rec.err = 'open:' + e.message; results.push(rec); continue; }
+        catch (e) {
+          stats.openFail++; rec.err = 'open:' + e.message; results.push(rec);
+          // 一箱都沒開成 = 協定對不上,不是個別箱子的問題;繼續跑只會空等一兩個小時
+          if (stats.opened === 0 && stats.openFail >= 10) { log('BOT-FATAL 前 10 箱全部開不起來(協定或 Via 版本不合?)'); return finish(4); }
+          continue;
+        }
         stats.opened++;
         rec.type = w.type; rec.size = w.containerSize; rec.nonEmpty = w.nonEmpty ? w.nonEmpty.length : null;
         if (!w.nonEmpty && o.slots && o.slots.length) { w.nonEmpty = o.slots.filter(i => i < w.containerSize); rec.slotsFromInput = true; }

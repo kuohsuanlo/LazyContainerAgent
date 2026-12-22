@@ -6,6 +6,7 @@ cd "$LC_REPO" || exit 1
 ver=$(grep -m1 '<version>' pom.xml | sed 's/.*<version>\(.*\)<\/version>.*/\1/')
 JAR=target/LazyContainerAgent.jar
 md5=$(md5sum "$JAR" | cut -d' ' -f1)
+sha=$(sha256sum "$JAR" | cut -d' ' -f1)
 echo "== G8 出貨 =="
 [ -n "$ver" ] && ok "版本 $ver" || fail "pom 讀不到版本"
 git -C "$LC_REPO" diff --quiet && git -C "$LC_REPO" diff --cached --quiet && ok "工作區乾淨(出貨的就是 commit 的)" || warn "工作區有未 commit 的改動"
@@ -27,13 +28,15 @@ mkdir -p "$D"; cp "$JAR" "$D/"; cp tools/mca_restore.py "$D/"
   echo "LazyContainerAgent $ver(Minecraft $LC_MC_VERSION)"
   echo "commit  : $commit"
   echo "jar md5 : $md5"
+  echo "sha256  : $sha"
   echo "gate    : $LC_OUT"
   echo
   echo "檔案:"
   echo "  LazyContainerAgent.jar   放在節點看得到的位置,-javaagent: 指過去(不要丟 plugins/)"
   echo "  mca_restore.py           出事時的離線還原工具(verify --deep / restore-chunk / restore-items)"
   echo
-  echo "第一次上線建議:先 -Dlazycontainer.passthrough.shadow=true 跑一天,ptShadowMismatch 必須是 0,再拿掉。"
+  echo "只能用在 Minecraft $LC_MC_VERSION。開機 log 要看到版本 $ver,而且沒有 agent DISABLED。"
+  echo "第一次上線建議:先 -Dlazycontainer.shadow=true 跑一天,看 shadowMismatch,再拿掉。"
 } > "$D/README.txt"
 ok "交付夾 $D"
 ls -l "$D" | sed 's/^/     /'
