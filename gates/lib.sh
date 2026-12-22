@@ -21,6 +21,7 @@ tier_verdict() {
 }
 
 # ── rig 控制 ──
+# tmux 的 -t 預設是前綴比對:關 lc26 會連 lc26fork 一起關掉(兩台測試台同時跑時真的發生過),所以一律加 = 精確比對。
 rig_kill() {
   for p in $(pgrep -x java 2>/dev/null); do
     [ "$(readlink /proc/$p/cwd 2>/dev/null)" = "$LC_RIG" ] && kill -9 "$p" 2>/dev/null
@@ -29,10 +30,10 @@ rig_kill() {
     n=0; for p in $(pgrep -x java 2>/dev/null); do [ "$(readlink /proc/$p/cwd 2>/dev/null)" = "$LC_RIG" ] && n=$((n+1)); done
     [ "$n" = 0 ] && break; sleep 1
   done
-  tmux kill-session -t "$LC_TMUX" 2>/dev/null
+  tmux kill-session -t "=$LC_TMUX" 2>/dev/null
   sleep 1
 }
-rig_send() { tmux send-keys -t "$LC_TMUX" -l "$1"; sleep 0.4; tmux send-keys -t "$LC_TMUX" C-m; sleep "${2:-0.5}"; }
+rig_send() { tmux send-keys -t "=$LC_TMUX:" -l "$1"; sleep 0.4; tmux send-keys -t "=$LC_TMUX:" C-m; sleep "${2:-0.5}"; }
 # rig_boot <console.log> <額外 java 旗標...>
 rig_boot() {
   local console="$1"; shift
@@ -50,7 +51,7 @@ rig_boot() {
   clear_forced_chunks
   rm -rf "$LC_RIG/logs"; mkdir -p "$LC_RIG/logs"
   tmux new-session -d -s "$LC_TMUX" -c "$LC_RIG"
-  tmux send-keys -t "$LC_TMUX" "JAVA_HOME=$JAVA_HOME $JAVA_HOME/bin/java -Xmx$LC_RIG_XMX $* -jar server.jar nogui 2>&1 | tee $console" C-m
+  tmux send-keys -t "=$LC_TMUX:" "JAVA_HOME=$JAVA_HOME $JAVA_HOME/bin/java -Xmx$LC_RIG_XMX $* -jar server.jar nogui 2>&1 | tee $console" C-m
   local up=0
   for _ in $(seq 1 20); do
     for p in $(pgrep -x java 2>/dev/null); do [ "$(readlink /proc/$p/cwd 2>/dev/null)" = "$LC_RIG" ] && up=1; done

@@ -28,7 +28,7 @@ cleanup() {
   for p in $(pgrep -x java 2>/dev/null); do
     [ "$(readlink /proc/$p/cwd 2>/dev/null)" = "${LC_RIG:-}" ] && kill -9 "$p" 2>/dev/null
   done
-  tmux kill-session -t "${LC_TMUX:-lcgate}" 2>/dev/null
+  tmux kill-session -t "=${LC_TMUX:-lcgate}" 2>/dev/null
   echo "(已中斷:子關卡與測試伺服器都收掉了)"
   exit 130
 }
